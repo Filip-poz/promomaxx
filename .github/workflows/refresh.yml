@@ -1,13 +1,6 @@
 name: Refresh Promomaxx
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/refresh.yml'
-      - 'refresh.mjs'
-      - 'scrape-browser.js'
-      - 'package-lock.json'
   schedule:
     - cron: '23 10 * * 4'
   workflow_dispatch:
@@ -23,7 +16,7 @@ concurrency:
 
 jobs:
   refresh:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.PROMOMAXX_ENABLE_REFRESH == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
