@@ -10,7 +10,15 @@ Les promos de la semaine chez **Delhaize** et **Carrefour Market** (Belgique), c
 - Mes essentiels (catégories suivies, avec « Tout sélectionner »), « Ma liste » de courses rangée par magasin et par rayon, offres masquables. Tout reste dans votre navigateur.
 - Étiquettes « Bon plan qui se garde », « Nouveau », « Souvent en promo », « Prix habituel en hausse » à partir de l'historique hebdomadaire.
 
-## Fonctionnement
+## Actualisation automatique
+
+Le workflow [Refresh Promomaxx](../../actions/workflows/refresh.yml) relève les offres le jeudi vers 11 h 23 (hiver) ou 12 h 23 (été), heure de Bruxelles. Il sélectionne le folder Market actif, génère la page dans un dossier temporaire et vérifie les volumes et les photos des deux magasins. Si le relevé ou les contrôles échouent, le site garde sa dernière version. Aucun contournement n'est tenté en cas de refus d'accès.
+
+Chaque publication conserve la page précédente, l'historique des promos et les relevés de prix dans l'historique Git. Les quatre fichiers bruts d'un relevé validé sont également téléchargeables dans les artefacts du workflow pendant 90 jours.
+
+**Mise en service (une fois)** : sous Settings → Pages → Build and deployment, choisir **GitHub Actions**. Dans Actions → Refresh Promomaxx, lancer d'abord **Run workflow** en laissant `publish` décoché, puis avec `publish` coché après un relevé de test réussi. Un lancement manuel non publié ne modifie aucun fichier du dépôt ni le site.
+
+## Fonctionnement manuel (secours)
 Les promos sont relevées chaque semaine sur les sites publics des magasins (`scrape-browser.js`, à coller dans la console du navigateur), puis `build.py` calcule les comparaisons et génère la page :
 
 ```

@@ -18,3 +18,5 @@ __pycache__/
 /index.html
 AGENTS.md
 prev/
+
+node_modules/

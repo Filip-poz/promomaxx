@@ -1,0 +1,98 @@
+name: Refresh Promomaxx
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/refresh.yml'
+      - 'refresh.mjs'
+      - 'scrape-browser.js'
+      - 'package-lock.json'
+  schedule:
+    - cron: '23 10 * * 4'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to GitHub Pages after validation (off = test only)
+        type: boolean
+        default: false
+
+concurrency:
+  group: promomaxx-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      publish: ${{ steps.publish.outputs.ready }}
+    env:
+      TZ: Europe/Brussels
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: python -m pip install pytest
+      - run: npm test && python -m pytest -q
+      - run: npx playwright install --with-deps chromium
+      - name: Fetch and validate in isolation
+        run: |
+          stage="$RUNNER_TEMP/promomaxx"
+          mkdir -p "$stage/input" "$stage/site"
+          cp -a docs/. "$stage/site/"
+          node refresh.mjs "$stage/input"
+          cp history.json "$stage/input/"
+          cp -a prices "$stage/input/"
+          python build.py "$stage/input" "$stage/site"
+          python gate.py "$stage/input" "$stage/site"
+          rm "$stage/site/data.json" "$stage/site/promo-board.html"
+      - name: Back up raw store inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: promo-snapshot-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/promomaxx/input/*.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Save validated page and history to Git
+        id: publish
+        if: github.event_name == 'schedule' || inputs.publish
+        run: |
+          stage="$RUNNER_TEMP/promomaxx"
+          cp "$stage/site/index.html" docs/index.html
+          cp "$stage/input/history.json" history.json
+          cp -a "$stage/input/prices/." prices/
+          git add docs/index.html history.json prices/
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Refresh weekly promos ($(date +%F))"
+            git push origin HEAD:main
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Package the site
+        if: steps.publish.outputs.ready == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/promomaxx/site
+
+  deploy:
+    needs: refresh
+    if: needs.refresh.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

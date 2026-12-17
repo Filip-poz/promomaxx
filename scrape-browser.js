@@ -21,7 +21,7 @@ window._link = (obj, name) => {
   return name + ' ' + Math.round(JSON.stringify(obj).length/1024) + ' KB';
 };
 window._thumb = async (url, S=160) => {     // 160px webp data URI, ~4 KB each (cards show ~116 px, sharp on retina-ish)
-  const b = await fetch(url).then(r => { if (!r.ok) throw r.status; return r.blob(); });
+  const b = await window._get(url).then(r => r.blob());
   const bm = await createImageBitmap(b); const c = new OffscreenCanvas(S,S); const x = c.getContext('2d');
   x.fillStyle = '#fff'; x.fillRect(0,0,S,S); const k = Math.min(S/bm.width, S/bm.height);
   x.drawImage(bm, (S-bm.width*k)/2, (S-bm.height*k)/2, bm.width*k, bm.height*k);
@@ -30,6 +30,15 @@ window._thumb = async (url, S=160) => {     // 160px webp data URI, ~4 KB each (
 };
 
 // ───────────────────────── house-brand search terms (both stores)
+window._get = async (url, opts = {}) => {
+  const r = await fetch(url, {...opts, signal: AbortSignal.timeout(20000)});
+  if (!r.ok) {
+    const err = new Error(new URL(url, location.href).hostname + ' HTTP ' + r.status);
+    err.status = r.status;
+    throw err;
+  }
+  return r;
+};
 window._Q = ["oeufs","kefir","yaourt grec","skyr","cottage cheese","mozzarella","burrata","parmigiano reggiano","grana padano","gouda","raclette","fromage de chèvre","crème fraîche","crème culinaire","boisson avoine","beurre","margarine","filet de poulet","saumon fumé","filet de cabillaud","jambon","salami","chorizo","lardons","chipolata","burger végétarien","pizza","soupe","spaghetti","penne","fusilli","riz basmati","riz","huile d'olive","passata","tomates pelées","pulpe de tomates","concentré de tomates","sauce tomate","pesto","lait de coco","noix de cajou","amandes","cacahuètes","mélange de noix","chips","tortilla chips","chocolat noir","chocolat au lait","pâte à tartiner","beurre de cacahuète","miel","confiture","biscuits","barre protéinée","bonbons","café moulu","café capsules","café dosettes","thé glacé","kombucha","cola","limonade","eau pétillante","jus d'orange","jus de pomme","bière pils","bière blonde","cava","prosecco","vin rouge","légumes surgelés","herbes surgelées","glace","pain","papier toilette","essuie-tout","mouchoirs","tablettes lave-vaisselle","liquide vaisselle","lessive","adoucissant","nettoyant multi-usages","éponge","gel douche","savon mains","shampoing","déodorant","dentifrice","brosse à dents","rasoir"];
 
 // ═════════════════════════ TAB 1: https://www.delhaize.be/fr (approve site once)
@@ -38,12 +47,25 @@ window._Q = ["oeufs","kefir","yaourt grec","skyr","cottage cheese","mozzarella",
 // Promos (GraphQL persisted query). Header x-apollo-operation-name is REQUIRED (CSRF guard). lazyLoadCount max 50.
 // hideUnavailableProducts MUST be false: true drops ~300 folder promos that are only out of stock in the webshop (verified 19/10/2026).
 window._prog = {ok:0, fail:0, done:false};
-(async () => {
+window._delhaizeRun = (async () => {
   window._PULLED = new Date().toISOString();   // build.py needs it (history + prices week key)
   const H = {'x-apollo-operation-name':'ProductList','content-type':'application/json'};
   const mk = p => 'https://www.delhaize.be/api/v1/?operationName=ProductList&variables=' + encodeURIComponent(JSON.stringify({productListingType:"PROMOTION_SEARCH",lang:"fr",productCodes:"",categoryCode:"",excludedProductCodes:"",brands:"",keywords:"",productTypes:"",lazyLoadCount:50,pageNumber:p,sort:"categoryOrder",searchQuery:"",hideProductsWithoutPromo:false,hideUnavailableProducts:false,maxItemsToDisplay:0,includePotentialActivatableOffers:true,customerSegment:"newPromoPageSegment"})) + '&extensions=' + encodeURIComponent(JSON.stringify({persistedQuery:{version:1,sha256Hash:"ef54fc2d8da4a9ad4987b2fb18f61c59f341d018be0f4670b0c9c7dabff07e5c"}}));
   const all = []; window._NS = {};
-  for (let p = 0; p < 80; p++) {   // 16/11/2026 had 39 pages; the old cap of 30 silently dropped ~350 promos const r = await fetch(mk(p), {headers:H}).then(r => r.json()); const ps = r.data ? r.data.productList.products : []; if (!ps.length) break; all.push(...ps); }
+  let complete = false;
+  const seenPages = new Set();
+  for (let p = 0; p < 80; p++) {
+    const r = await window._get(mk(p), {headers:H}).then(r => r.json());
+    const list = r.data?.productList;
+    const ps = list?.products;
+    if (r.errors?.length || !Array.isArray(ps)) throw new Error('Delhaize returned an invalid promotion page');
+    if (!ps.length) { complete = true; break; }
+    const key = ps.map(x => x.code).join(',');
+    if (seenPages.has(key)) throw new Error('Delhaize repeated a promotion page');
+    seenPages.add(key);
+    all.push(...ps);
+  }
+  if (!complete) throw new Error('Delhaize pagination limit reached; refusing an incomplete refresh');
   const seen = new Set();
   window._DFR = all.filter(x => !seen.has(x.code) && seen.add(x.code)).map(x => {
     const pr = (x.potentialPromotions||[])[0] || {}; const img = (x.images||[]).find(i => i.format === 'respListGrid');
@@ -56,8 +78,9 @@ window._prog = {ok:0, fail:0, done:false};
   const H2 = {'x-apollo-operation-name':'GetProductSearch','content-type':'application/json'}; const hb = {};
   for (const q of _Q) {
     const u = 'https://www.delhaize.be/api/v1/?operationName=GetProductSearch&variables=' + encodeURIComponent(JSON.stringify({lang:"fr",searchQuery:q,pageNumber:0,pageSize:48,filterFlag:true,fields:"PRODUCT_TILE",plainChildCategories:true,useSpellingSuggestion:true})) + '&extensions=' + encodeURIComponent(JSON.stringify({persistedQuery:{version:1,sha256Hash:"1aed18b70ca933de3c1352038f798f0b8375ac515e9d0f93a23556402015418a"}}));
-    const r = await fetch(u, {headers:H2}).then(r => r.json());
-    const ps = (r.data && Object.values(r.data)[0]?.products) || [];
+    const r = await window._get(u, {headers:H2}).then(r => r.json());
+    const ps = r.data && Object.values(r.data)[0]?.products;
+    if (r.errors?.length || !Array.isArray(ps)) throw new Error('Delhaize returned an invalid reference search');
     ps.forEach(p => { if (!(p.code in _NS)) _NS[p.code] = p.nutriScoreLetter || '';
       if (p.manufacturerName === 'Delhaize' && !hb[p.code]) hb[p.code] = {code:p.code, name:p.name, price:p.price&&p.price.value, ppu:p.price&&p.price.supplementaryPriceLabel1, size:p.price&&p.price.supplementaryPriceLabel2, cat:p.firstLevelCategory&&p.firstLevelCategory.code, promo:((p.potentialPromotions||[])[0]||{}).simplePromotionMessage||'', q}; });
   }
@@ -66,7 +89,7 @@ window._prog = {ok:0, fail:0, done:false};
   window._DT = {};
   let i = 0; const sleep = ms => new Promise(r => setTimeout(r, ms)); const items = _DFR.filter(x => x.img);
   const w = async () => { while (i < items.length) { const it = items[i++]; let t = 0;
-    while (t < 3) { try { _DT[it.code] = await _thumb(it.img + '?imwidth=200'); _prog.ok++; break; } catch(e) { t++; await sleep(3000*t); } }
+    while (t < 3) { try { _DT[it.code] = await _thumb(it.img + '?imwidth=200'); _prog.ok++; break; } catch(e) { if ([401, 403, 429].includes(e.status)) throw e; t++; if (t < 3) await sleep(500*t); } }
     if (t >= 3) _prog.fail++; await sleep(150); } };
   await Promise.all([w(), w()]); _prog.done = true;
   _link({pulled:_PULLED, promos:_DFR, house:_DHB, thumbs:_DT}, 'delhaize-fr.json'); _link(_NS, 'delhaize-nutriscore.json');
@@ -86,10 +109,11 @@ window._parse = html => { const d = new DOMParser().parseFromString(html, 'text/
     return {id:ev.item_id, name:q('.desktop-name'), brand:q('.brand-wrapper'), cat:ev.item_category, price:ev.price, ppu:q('.price-per-unit-wrapper'), tags:q('.tags-wrapper'), img:img?img.getAttribute('src'):''}; }); };
 window._carrefour = async (FOLDER) => {
   const all = [];   // pages are sparse (some return 0): loop to 40
-  for (let p = 1; p <= 40; p++) all.push(..._parse(await fetch('/on/demandware.store/Sites-carrefour-be-Site/fr_BE/Folder-Products?folderID=' + FOLDER + '&pages=' + p).then(r => r.text())));
+  for (let p = 1; p <= 40; p++) all.push(..._parse(await window._get('/on/demandware.store/Sites-carrefour-be-Site/fr_BE/Folder-Products?folderID=' + FOLDER + '&pages=' + p).then(r => r.text())));
+  if (!all.length) throw new Error('Carrefour returned no products for the selected folder');
   const seen = new Set(); window._CFR = all.filter(x => x.id && !seen.has(x.id) && seen.add(x.id));
   const HB = /carrefour|simpl|no brand|produits blancs|the market/i; const hb = {};
-  for (const q of _Q) _parse(await fetch('/on/demandware.store/Sites-carrefour-be-Site/fr_BE/Search-UpdateGrid?q=' + encodeURIComponent(q) + '&start=0&sz=60').then(r => r.text()))
+  for (const q of _Q) _parse(await window._get('/on/demandware.store/Sites-carrefour-be-Site/fr_BE/Search-UpdateGrid?q=' + encodeURIComponent(q) + '&start=0&sz=60').then(r => r.text()))
     .forEach(p => { if (HB.test(p.brand) && p.id && !hb[p.id]) hb[p.id] = {id:p.id, name:p.name, brand:p.brand, price:p.price, ppu:p.ppu, cat:p.cat, promo:p.tags.split(/ Offre/)[0], q}; });
   window._CHB = Object.values(hb);
   // image keys for TAB 3 (cdn has no CORS, so thumbs must be made on cdn.carrefour.eu origin)
@@ -103,6 +127,6 @@ window._carrefour = async (FOLDER) => {
 // The key list has to be pasted in (≈12 KB, the only data that passes through the chat):
 //   copy it from the staged carrefour-keys.json with Bash (python -c "print(','.join(json.load(open(...))))") — do not Read it into context more than once.
 window._cdnThumbs = async (keys) => { window._CT = {}; window._prog = {ok:0, fail:0, done:false}; let i = 0;
-  const w = async () => { while (i < keys.length) { const k = keys[i++]; try { _CT[k] = await _thumb('https://cdn.carrefour.eu/420_' + k + '.webp'); _prog.ok++; } catch(e) { _prog.fail++; } } };
+  const w = async () => { while (i < keys.length) { const k = keys[i++]; try { _CT[k] = await _thumb('https://cdn.carrefour.eu/420_' + k + '.webp'); _prog.ok++; } catch(e) { if ([401, 403, 429].includes(e.status)) throw e; _prog.fail++; } } };
   await Promise.all([w(), w(), w(), w()]); _prog.done = true; };
 // Then: _link(_CT, 'carrefour-photos.json') and click it.
