@@ -12,11 +12,11 @@ Les promos de la semaine chez **Delhaize** et **Carrefour Market** (Belgique), c
 
 ## Actualisation automatique
 
-Le workflow [Refresh Promomaxx](../../actions/workflows/refresh.yml) relève les offres le jeudi vers 11 h 23 (hiver) ou 12 h 23 (été), heure de Bruxelles. Il sélectionne le folder Market actif, génère la page dans un dossier temporaire et vérifie les volumes et les photos des deux magasins. Si le relevé ou les contrôles échouent, le site garde sa dernière version. Aucun contournement n'est tenté en cas de refus d'accès.
+Le workflow [Refresh Promomaxx](../../actions/workflows/refresh.yml) est prévu pour le jeudi vers 11 h 23 (hiver) ou 12 h 23 (été), heure de Bruxelles. Il sélectionne le folder Market actif, génère la page dans un dossier temporaire et vérifie les volumes et les photos des deux magasins. Si le relevé ou les contrôles échouent, le site garde sa dernière version. Aucun contournement n'est tenté en cas de refus d'accès.
 
 Chaque publication conserve la page précédente, l'historique des promos et les relevés de prix dans l'historique Git. Les quatre fichiers bruts d'un relevé validé sont également téléchargeables dans les artefacts du workflow pendant 90 jours.
 
-**Mise en service (une fois)** : sous Settings → Pages → Build and deployment, choisir **GitHub Actions**. Dans Actions → Refresh Promomaxx, lancer d'abord **Run workflow** en laissant `publish` décoché, puis avec `publish` coché après un relevé de test réussi. Un lancement manuel non publié ne modifie aucun fichier du dépôt ni le site.
+**État : actualisation planifiée en pause.** Carrefour a refusé la connexion depuis le runner GitHub (HTTP 403). La dernière version publiée reste en place. Ne réactiver le relevé qu’avec une source accessible et autorisée. Une fois la source validée, choisir **GitHub Actions** dans Settings → Pages, tester avec `publish` décoché, puis activer le planning avec la variable de dépôt `PROMOMAXX_ENABLE_REFRESH=true`. Un lancement manuel non publié ne modifie ni le dépôt ni le site.
 
 ## Fonctionnement manuel (secours)
 Les promos sont relevées chaque semaine sur les sites publics des magasins (`scrape-browser.js`, à coller dans la console du navigateur), puis `build.py` calcule les comparaisons et génère la page :
